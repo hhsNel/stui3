@@ -7,8 +7,8 @@ static char hello_world[] = "Hello, World!";
 static stui3_module_symbol symbols[] = {
 	"hello_world",
 };
-static void *pointers[] = {
-	&hello_world,
+static union stui3_module_pointer pointers[] = {
+	STUI3_MODULE_POINTER_OBJ(&hello_world),
 };
 
 static int on_load() {
@@ -28,7 +28,7 @@ static void on_unload() {
 
 struct stui3_module_description STUI3_MODULE_NAME(stui3_module) = {
 	.magic = { STUI3_MODULE_DESCRIPTION_MAGIC_0, STUI3_MODULE_DESCRIPTION_MAGIC_1, STUI3_MODULE_DESCRIPTION_MAGIC_2, STUI3_MODULE_DESCRIPTION_MAGIC_3 },
-	.minimum_abi = 5,
+	.minimum_abi = 29,
 	.deprecation_abi = ABI_VERSION + 1,
 	.name = "dummy2",
 	.description = "This is another module provides a \"hello_world\" symbol which is a simple C string",

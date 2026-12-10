@@ -1,9 +1,10 @@
 #ifndef STUI3_MODULE_H
 #define STUI3_MODULE_H
 
-#ifdef __cplusplus
-extern "C" {
-#endif
+#define STUI3_NO_CONTENT_BUFFERS
+#include "stui3.h"
+
+STUI3_STUI3_LIB_DECLS_BEGIN
 
 #define STUI3_MODULE_SYMBOL_LENGTH 32
 #define STUI3_MODULE_NAME_LENGTH 32
@@ -12,7 +13,21 @@ extern "C" {
 #include <stddef.h>
 
 typedef char stui3_module_symbol[STUI3_MODULE_SYMBOL_LENGTH];
+enum stui3_module_pointer_type {
+	STUI3_MODULE_POBJ,
+	STUI3_MODULE_PFTN,
+};
+union stui3_module_pointer {
+	void *obj;
+	void (*ftn)(void *, ...); /* 1st argument is the return type, then come all arguments */
+};
 typedef uint32_t stui3_module_abi;
+
+#define STUI3_MODULE_POINTER_OBJ(PTR) \
+	{.obj = (PTR)}
+#define STUI3_MODULE_POINTER_FTN(PTR) \
+	{.ftn = (PTR)}
+
 
 #define STUI3_MODULE_DESCRIPTION_MAGIC_0 (0x9A)
 #define STUI3_MODULE_DESCRIPTION_MAGIC_1 (0x87)
@@ -26,7 +41,7 @@ struct stui3_module_description {
 	char name[STUI3_MODULE_NAME_LENGTH];
 	char *description;
 	stui3_module_symbol *symbols;
-	void **pointers;
+	union stui3_module_pointer *pointers;
 	size_t num_exports;
 	int (*load_hook)();
 	int (*command)(char const *const in, char *const out, size_t const out_sz);
@@ -65,14 +80,14 @@ struct stui3_module_description {
 #ifndef COMPILE_MODULE_NAME
 #error Expected COMPILE_MODULE_NAME as a name.
 #endif
+#ifndef CONCAT3
 #define __CONCAT3(A,B,C) A##B##C
 #define CONCAT3(A,B,C) __CONCAT3(A,B,C)
+#endif
 #define STUI3_MODULE_NAME(NAME) CONCAT3(COMPILE_MODULE_NAME,_,NAME)
 #endif
 
-#ifdef __cplusplus
-};
-#endif
+STUI3_STUI3_LIB_DECLS_END
 
 #endif
 

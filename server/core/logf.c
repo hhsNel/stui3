@@ -13,7 +13,7 @@ void logf_stdout_f(char *fmt, ...) {
 
 	va_start(vas, fmt);
 
-	sym_stdout_file = lookup_symbol("stdout_file");
+	sym_stdout_file = lookup_symbol_obj("stdout_file");
 	if(sym_stdout_file) {
 		vfprintf(*sym_stdout_file, fmt, vas);
 		va_end(vas);
@@ -21,7 +21,7 @@ void logf_stdout_f(char *fmt, ...) {
 		return;
 	}
 
-	sym_stdout_fd = lookup_symbol("stdout_fd");
+	sym_stdout_fd = lookup_symbol_obj("stdout_fd");
 	if(sym_stdout_fd && *sym_stdout_fd >= 0) {
 		vdprintf(*sym_stdout_fd, fmt, vas);
 		va_end(vas);
@@ -40,7 +40,7 @@ void logf_stderr_f(char *fmt, ...) {
 
 	va_start(vas, fmt);
 
-	sym_stderr_file = lookup_symbol("stderr_file");
+	sym_stderr_file = lookup_symbol_obj("stderr_file");
 	if(sym_stderr_file) {
 		vfprintf(*sym_stderr_file, fmt, vas);
 		va_end(vas);
@@ -48,7 +48,7 @@ void logf_stderr_f(char *fmt, ...) {
 		return;
 	}
 
-	sym_stderr_fd = lookup_symbol("stderr_fd");
+	sym_stderr_fd = lookup_symbol_obj("stderr_fd");
 	if(sym_stderr_fd && *sym_stderr_fd >= 0) {
 		vdprintf(*sym_stderr_fd, fmt, vas);
 		va_end(vas);

@@ -1,5 +1,6 @@
 #include "client-init.h"
 
+#define STUI3_NO_CONTENT_BUFFERS
 #include "stui3.h"
 #include "endian.h"
 

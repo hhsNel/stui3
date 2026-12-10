@@ -1,6 +1,8 @@
 #include "symbol-table.h"
 
 #include "util.h"
+
+#define STUI3_NO_CONTENT_BUFFERS
 #include "stui3.h"
 
 #define MODULE_PATH_LEN MIN(PATH_MAX, 512)
@@ -36,7 +38,7 @@ struct imodule_desc {
 struct isymbol {
 	stui3_module_symbol name;
 	int owner;
-	void *ptr;
+	union stui3_module_pointer ptr;
 };
 
 static struct imodule_desc *module_table = NULL;
@@ -45,7 +47,7 @@ static struct isymbol *symbol_table = NULL;
 static size_t num_symbols = 0, cap_symbols = 0;
 
 static int find_symtab(stui3_module_symbol const name);
-static int add_symtab(stui3_module_symbol const name, int const owner, void *const ptr, int const force);
+static int add_symtab(stui3_module_symbol const name, int owner, union stui3_module_pointer const ptr, int force);
 static void symtab_rm_owner(int const owner, int const replace);
 static int find_module(char const *const name);
 static int is_path_known(char const *const path);
@@ -133,17 +135,30 @@ void shutdown_symbols() {
 	num_modules = cap_modules = num_symbols = cap_symbols = 0;
 }
 
-void *lookup_symbol(char const *const symbol_name) {
+void *lookup_symbol_obj(char const *const symbol_name) {
 	int idx;
 
 	idx = find_symtab(symbol_name);
 	if(idx < 0) {
-		if((idx = add_symtab(symbol_name, -1, NULL, 0)) < 0) return NULL;
+		if((idx = add_symtab(symbol_name, -1, (union stui3_module_pointer){0}, 0)) < 0) return NULL;
 	}
-	if(! symbol_table[idx].ptr) {
+	if(! symbol_table[idx].ptr.obj) {
 		find_replacement_symbol(idx, -1);
 	}
-	return symbol_table[idx].ptr;
+	return symbol_table[idx].ptr.obj;
+}
+
+void (*lookup_symbol_ftn(char const *const symbol_name))(void *, ...) {
+	int idx;
+
+	idx = find_symtab(symbol_name);
+	if(idx < 0) {
+		if((idx = add_symtab(symbol_name, -1, (union stui3_module_pointer){0}, 0)) < 0) return NULL;
+	}
+	if(! symbol_table[idx].ptr.ftn) {
+		find_replacement_symbol(idx, -1);
+	}
+	return symbol_table[idx].ptr.ftn;
 }
 
 int lookup_module(char const *const module_name) {
@@ -235,18 +250,19 @@ void module_info(int const module_id, struct module_info *const arg) {
 		arg->description_count = strlen(module_table[module_id].description);
 	} else {
 		snprintf(arg->description, arg->description_count, "%s", module_table[module_id].description);
+		arg->description_count = strlen(module_table[module_id].description) - arg->description_count;
 	}
 
 	if(arg->exports == NULL && arg->export_count == 0) {
 		arg->export_count = module_table[module_id].num_export_names;
 	} else {
 		if(arg->export_arg < module_table[module_id].num_export_names) {
-			export_copy_count =  module_table[module_id].num_export_names - arg->export_arg;
+			export_copy_count = module_table[module_id].num_export_names - arg->export_arg;
 			if(export_copy_count > arg->export_count) export_copy_count = arg->export_count;
 			memcpy(arg->exports, module_table[module_id].exports + arg->export_arg, export_copy_count * sizeof(stui3_module_symbol));
-			arg->export_arg = export_copy_count;
+			arg->export_count = export_copy_count;
 		} else {
-			arg->export_arg = 0;
+			arg->export_count = 0;
 		}
 	}
 }
@@ -274,7 +290,7 @@ static int find_symtab(stui3_module_symbol const name) {
 	return -STUI3_ENOENT;
 }
 
-static int add_symtab(stui3_module_symbol const name, int owner, void *const ptr, int force) {
+static int add_symtab(stui3_module_symbol const name, int owner, union stui3_module_pointer const ptr, int force) {
 	int new_id;
 	struct isymbol *new_symtab;
 	int old_owner = -1;
@@ -318,7 +334,7 @@ static void symtab_rm_owner(int const owner, int replace) {
 				find_replacement_symbol(i, owner);
 			} else {
 				symbol_table[i].owner = -1;
-				symbol_table[i].ptr = NULL;
+				symbol_table[i].ptr = (union stui3_module_pointer){0};
 			}
 		}
 	}
@@ -566,7 +582,7 @@ rescan_module:
 	}
 
 	symbol_table[sym].owner = -1;
-	symbol_table[sym].ptr = NULL;
+	symbol_table[sym].ptr = (union stui3_module_pointer){0};
 }
 
 static void deactivate_module(int const mod, int const find_replacement) {

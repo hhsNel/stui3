@@ -1,4 +1,6 @@
 #include "stui3/module.h"
+
+#define STUI3_NO_CONTENT_BUFFERS
 #include "stui3.h"
 
 #include "parent.h"
@@ -28,13 +30,13 @@ static stui3_module_symbol symbols[] = {
 	"stderr_fd",
 	"stderr_mode",
 };
-static void *pointers[] = {
-	&stdout_file,
-	&stdout_fd,
-	&stdout_mode,
-	&stderr_file,
-	&stderr_fd,
-	&stderr_mode,
+static union stui3_module_pointer pointers[] = {
+	STUI3_MODULE_POINTER_OBJ(&stdout_file),
+	STUI3_MODULE_POINTER_OBJ(&stdout_fd),
+	STUI3_MODULE_POINTER_OBJ(&stdout_mode),
+	STUI3_MODULE_POINTER_OBJ(&stderr_file),
+	STUI3_MODULE_POINTER_OBJ(&stderr_fd),
+	STUI3_MODULE_POINTER_OBJ(&stderr_mode),
 };
 
 static pid_t forwarder_pid;
@@ -125,7 +127,7 @@ static void on_unload() {
 
 struct stui3_module_description STUI3_MODULE_NAME(stui3_module) = {
 	.magic = { STUI3_MODULE_DESCRIPTION_MAGIC_0, STUI3_MODULE_DESCRIPTION_MAGIC_1, STUI3_MODULE_DESCRIPTION_MAGIC_2, STUI3_MODULE_DESCRIPTION_MAGIC_3 },
-	.minimum_abi = 5,
+	.minimum_abi = 29,
 	.deprecation_abi = ABI_VERSION + 1,
 	.name = "dynlog",
 	.description = "Provides symbols necessary for logging",

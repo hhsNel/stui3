@@ -37,7 +37,7 @@ int main() {
 			puts("help|lookups <symbol_name>|lookupm <module_name>|load <module_name>|unload <module_id>|providers <symbol_name>|set <symbol_name> <module_id>|num|info <module_id>|command <module_id> <cmd_string>|exit");
 		} else if(strncmp(buf, "lookups", 7) == 0) {
 			sscanf(buf, "lookups %63s", arg);
-			printf("ok %p\n", lookup_symbol(arg));
+			printf("ok %p/%p\n", lookup_symbol_obj(arg), (void *)(uintptr_t)lookup_symbol_ftn(arg));
 		} else if(strncmp(buf, "lookupm", 7) == 0) {
 			sscanf(buf, "lookupm %63s", arg);
 			printf("ok %d\n", lookup_module(arg));
@@ -70,8 +70,8 @@ int main() {
 			printf("\tid: %d\n", minfo.module_id);
 			printf("\tname: %s\n", minfo.name);
 			printf("\tdescription: %s\n", desc_buf);
-			printf("\texports (%zu):\n", minfo.export_arg);
-			for(i = 0; (size_t)i < minfo.export_arg; ++i) {
+			printf("\texports (%zu):\n", minfo.export_count);
+			for(i = 0; (size_t)i < minfo.export_count; ++i) {
 				printf("\t\t- %s\n", symbol_buf[i]);
 			}
 			minfo.export_arg = 0;

@@ -1,4 +1,6 @@
 #include "transport/comm.h"
+
+#define STUI3_NO_CONTENT_BUFFERS
 #include "stui3.h"
 
 #include <stdio.h>

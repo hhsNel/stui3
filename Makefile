@@ -1,5 +1,5 @@
 CC ?= cc
-ABI_VERSION := 28
+ABI_VERSION := 29
 
 empty :=
 space := $(empty) $(empty)
@@ -118,7 +118,7 @@ repl-%: $(BUILDDIR)/$(REPLDIR)/%.o $(filter-out $(BUILDDIR)/$(SERVERDIR)/main.o,
 	$(CC) $(GLOBAL_LDFLAGS) -L. -lstui3 -Wl,-rpath,'$$ORIGIN' -o $@ $^
 
 clean:
-	rm -rf $(BUILDDIR) stui3-server *.so $(REPL_ELFS)
+	rm -rf $(BUILDDIR) .config stui3-server *.so $(REPL_ELFS)
 
 .PHONY: all all-modules repl-elfs clean FORCE
 
