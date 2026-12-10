@@ -147,11 +147,11 @@ CONNECTOR_FIND_CRTC(struct DRM_CONNECTOR *conn) {
 		memset(&enc_req, 0, sizeof(enc_req));
 		enc_req.encoder_id = encoders[i];
 		if(ioctl(conn->dev->fd, DRM_IOCTL_MODE_GETENCODER, &enc_req) >= 0) {
-			for(j = 0; j < MIN(res_req.count_crtcs, 32); ++i) {
+			for(j = 0; j < MIN(res_req.count_crtcs, 32); ++j) {
 				/* TODO: skip if already used by another active connector */
 				if(enc_req.possible_crtcs & (1 << j)){
 					free(encoders);
-					crtc = crtcs[i];
+					crtc = crtcs[j];
 					free(crtcs);
 					return crtc;
 				}
