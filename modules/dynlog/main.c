@@ -117,6 +117,12 @@ static int on_load() {
 	}
 }
 
+static void on_configure(void *mctx, struct stui3_module_configure_api *api) {
+	/* TODO: save, and call request_unload on error */
+	(void)mctx;
+	(void)api;
+}
+
 static void on_unload() {
 	fclose(stdout_file);
 	fclose(stderr_file);
@@ -127,7 +133,7 @@ static void on_unload() {
 
 struct stui3_module_description STUI3_MODULE_NAME(stui3_module) = {
 	.magic = { STUI3_MODULE_DESCRIPTION_MAGIC_0, STUI3_MODULE_DESCRIPTION_MAGIC_1, STUI3_MODULE_DESCRIPTION_MAGIC_2, STUI3_MODULE_DESCRIPTION_MAGIC_3 },
-	.minimum_abi = 29,
+	.minimum_abi = 31,
 	.deprecation_abi = ABI_VERSION + 1,
 	.name = "dynlog",
 	.description = "Provides symbols necessary for logging",
@@ -135,6 +141,7 @@ struct stui3_module_description STUI3_MODULE_NAME(stui3_module) = {
 	.pointers = pointers,
 	.num_exports = sizeof(symbols)/sizeof(*symbols),
 	.load_hook = on_load,
+	.configure_hook = on_configure,
 	.command = STUI3_MODULE_NAME(command),
 	.unload_hook = on_unload,
 };

@@ -1,12 +1,15 @@
 #include "symbol-table.h"
 
-#include "util.h"
-
 #define STUI3_NO_CONTENT_BUFFERS
 #include "stui3.h"
 
+#include "util.h"
+#include "core/daemon-state.h"
+
 #define MODULE_PATH_LEN MIN(PATH_MAX, 512)
 #define MODULE_PATH "."
+
+#define MODULE_CACHE_SIZE 32
 
 #include <limits.h>
 #include <string.h>
@@ -15,6 +18,8 @@
 #include <dlfcn.h>
 #include <sys/types.h>
 #include <dirent.h>
+#include <stdint.h>
+#include <signal.h>
 
 enum module_state {
 	MODULE_BUILTIN,
@@ -22,7 +27,9 @@ enum module_state {
 	MODULE_LOADED,
 	MODULE_ERROR,
 };
-
+enum module_flags {
+	MODULE_FLAG_REQUEST_UNLOAD = 1,
+};
 struct imodule_desc {
 	enum module_state state;
 	char name[STUI3_MODULE_NAME_LENGTH];
@@ -30,6 +37,7 @@ struct imodule_desc {
 	char path[MODULE_PATH_LEN];
 	size_t num_export_names;
 	stui3_module_symbol *exports;
+	uint32_t flags;
 
 	void *dl_handle;
 	struct stui3_module_description const *desc;
@@ -45,6 +53,30 @@ static struct imodule_desc *module_table = NULL;
 static size_t num_modules = 0, cap_modules = 0;
 static struct isymbol *symbol_table = NULL;
 static size_t num_symbols = 0, cap_symbols = 0;
+
+static int *runtime_signals_in_use = NULL;
+
+/* TODO: automatic reclamation of signals & fds after unload */
+static int module_get_appuse_signal(void *mctx);
+static void module_free_appuse_signal(void *mctx, int sig);
+static int module_register_poll_fd(void *mctx, int fd, short events, void (*handler)(unsigned int));
+static void module_free_poll_fd(void *mctx, unsigned int id);
+static void *module_lookup_symbol_obj(void *mctx, char const *const symbol_name);
+static void (*module_lookup_symbol_ftn(void *mctx, char const *const symbol_name))(void *, ...);
+static void module_request_unload(void *mctx);
+
+static struct stui3_module_configure_api config_api = {
+	.get_appuse_signal = module_get_appuse_signal,
+	.free_appuse_signal = module_free_appuse_signal,
+	.register_poll_fd = module_register_poll_fd,
+	.free_poll_fd = module_free_poll_fd,
+	.lookup_symbol_obj = module_lookup_symbol_obj,
+	.lookup_symbol_ftn = module_lookup_symbol_ftn,
+	.request_unload = module_request_unload,
+};
+
+unsigned int unload_requested_cache[MODULE_CACHE_SIZE];
+int num_requested_unload; /* -1 means cache full, scan everything */
 
 static int find_symtab(stui3_module_symbol const name);
 static int add_symtab(stui3_module_symbol const name, int owner, union stui3_module_pointer const ptr, int force);
@@ -91,6 +123,7 @@ int init_symbols() {
 
 	num_modules = num_symbols = 0;
 	cap_modules = cap_symbols = 16;
+	num_requested_unload = 0;
 
 #ifdef BUILTIN_MODULES_ENABLED
 	for(i = 0; i < sizeof(builtin_descriptions)/sizeof(*builtin_descriptions); ++i) {
@@ -278,6 +311,116 @@ int module_command(int const module_id, char const *const in, char *const out, s
 	return module_table[module_id].desc->command(in, out, out_sz);
 }
 
+void configure_builtin_modules() {
+	unsigned int i;
+
+	for(i = 0; i < num_modules; ++i) {
+		if(module_table[i].state == MODULE_BUILTIN) {
+			module_table[i].desc->configure_hook(&module_table[i], &config_api);
+		}
+	}
+}
+
+void unload_requested_modules() {
+	unsigned int i;
+
+	if(num_requested_unload < 0) {
+		for(i = 0; i < num_modules; ++i) {
+			if(module_table[i].flags & MODULE_FLAG_REQUEST_UNLOAD) {
+				module_table[i].flags &= ~MODULE_FLAG_REQUEST_UNLOAD;
+				deactivate_module(i, 1);
+			}
+		}
+	} else {
+		for(i = 0; i < (unsigned int)num_requested_unload; ++i) {
+			module_table[unload_requested_cache[i]].flags &= ~MODULE_FLAG_REQUEST_UNLOAD;
+			deactivate_module(unload_requested_cache[i], 1);
+		}
+	}
+
+	num_requested_unload = 0;
+}
+
+static int module_get_appuse_signal(void *mctx) {
+	unsigned int i;
+
+	(void)mctx;
+
+	if(! runtime_signals_in_use) {
+		runtime_signals_in_use = malloc((SIGRTMAX - SIGRTMIN + 1) * sizeof(int));
+		if(! runtime_signals_in_use) return -1;
+		for(i = 0; i <= (unsigned int)(SIGRTMAX - SIGRTMIN); ++i) {
+			runtime_signals_in_use[i] = 0;
+		}
+	}
+
+	for(i = 0; i <= (unsigned int)(SIGRTMAX - SIGRTMIN); ++i) {
+		if(! runtime_signals_in_use[i]) {
+			runtime_signals_in_use[i] = 1;
+			return SIGRTMIN + i;
+		}
+	}
+
+	return -1;
+}
+
+static void module_free_appuse_signal(void *mctx, int sig) {
+	(void)mctx;
+
+	if(runtime_signals_in_use && sig >= SIGRTMIN && sig <= SIGRTMAX) {
+		runtime_signals_in_use[sig - SIGRTMIN] = 0;
+	}
+}
+
+static int (module_register_poll_fd)(void *mctx, int fd, short events, void (*handler)(unsigned int)) {
+	struct daemon_arg_callback *arg_cb;
+
+	(void)mctx;
+
+	arg_cb = malloc(sizeof(struct daemon_arg_callback));
+	if(! arg_cb) {
+		return -STUI3_EUPSTM;
+	}
+	arg_cb->cb = handler;
+
+	return daemon_add_fd(fd, events, FD_MODULE_REGISTERED, arg_cb);
+}
+
+static void module_free_poll_fd(void *mctx, unsigned int id) {
+	(void)mctx;
+
+	if(id >= stui3_daemon.num_fds) return;
+	if(stui3_daemon.fd_types[id] != FD_MODULE_REGISTERED) return;
+	daemon_rm_fd(id);
+	free(stui3_daemon.fd_args[id]);
+}
+
+static void *module_lookup_symbol_obj(void *mctx, char const *const symbol_name) {
+	(void)mctx;
+	return lookup_symbol_obj(symbol_name);
+}
+
+static void (*module_lookup_symbol_ftn(void *mctx, char const *const symbol_name))(void *, ...) {
+	(void)mctx;
+	return lookup_symbol_ftn(symbol_name);
+}
+
+static void module_request_unload(void *mctx) {
+	int mod;
+
+	mod = (struct imodule_desc *)mctx - module_table;
+	if(mod < 0 || (size_t)mod > num_modules) {
+		return;
+	}
+
+	module_table[mod].flags |= MODULE_FLAG_REQUEST_UNLOAD;
+	if(num_requested_unload >= 0 && num_requested_unload < MODULE_CACHE_SIZE) {
+		unload_requested_cache[num_requested_unload++] = mod;
+		return;
+	}
+	num_requested_unload = -1;
+}
+
 static int find_symtab(stui3_module_symbol const name) {
 	size_t i;
 
@@ -388,6 +531,7 @@ static int scan_module(char const *const filename, int const force, int const cl
 		free(module_table[new_module].exports);
 		module_table[new_module].description = NULL;
 		module_table[new_module].exports = NULL;
+		module_table[new_module].flags = 0;
 		module_table[new_module].state = MODULE_ERROR;
 	} else {
 		if(num_modules > INT_MAX) return -STUI3_ELIMIT;
@@ -455,6 +599,7 @@ static int scan_module(char const *const filename, int const force, int const cl
 		module_table[new_module].desc = description;
 	}
 	module_table[new_module].state = MODULE_SCANNED;
+	module_table[new_module].flags = 0;
 
 	if(increment) ++num_modules;
 	return new_module;
@@ -476,6 +621,7 @@ static int add_builtin(struct stui3_module_description const *const descr, int c
 		free(module_table[new_module].exports);
 		module_table[new_module].description = NULL;
 		module_table[new_module].exports = NULL;
+		module_table[new_module].flags = 0;
 		module_table[new_module].state = MODULE_ERROR;
 	} else {
 		if(num_modules > INT_MAX) return -STUI3_ELIMIT;
@@ -522,6 +668,7 @@ static int add_builtin(struct stui3_module_description const *const descr, int c
 	module_table[new_module].dl_handle = NULL;
 	module_table[new_module].desc = descr;
 	module_table[new_module].state = MODULE_BUILTIN;
+	module_table[new_module].flags = 0;
 
 	for(i = 0; i < module_table[new_module].desc->num_exports && num_symbols <= INT_MAX; ++i) {
 		if(add_symtab(module_table[new_module].desc->symbols[i], new_module, module_table[new_module].desc->pointers[i], force) < 0) {
@@ -557,6 +704,7 @@ static int activate_scanned_module(int const mod, int const force) {
 	}
 
 	module_table[mod].state = MODULE_LOADED;
+	module_table[mod].desc->configure_hook(&module_table[mod], &config_api);
 	return mod;
 }
 

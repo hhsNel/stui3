@@ -34,6 +34,16 @@ typedef uint32_t stui3_module_abi;
 #define STUI3_MODULE_DESCRIPTION_MAGIC_2 (0x6E)
 #define STUI3_MODULE_DESCRIPTION_MAGIC_3 (0x95)
 
+struct stui3_module_configure_api {
+	int (*get_appuse_signal)(void *mctx);
+	void (*free_appuse_signal)(void *mctx, int sig);
+	int (*register_poll_fd)(void *mctx, int fd, short events, void (*handler)(unsigned int));
+	void (*free_poll_fd)(void *mctx, unsigned int id);
+	void *(*lookup_symbol_obj)(void *mctx, char const *const symbol_name);
+	void (*(*lookup_symbol_ftn)(void *mctx, char const *const symbol_name))(void *, ...);
+	void (*request_unload)(void *mctx);
+};
+
 struct stui3_module_description {
 	uint8_t magic[4];
 	stui3_module_abi minimum_abi;
@@ -44,6 +54,7 @@ struct stui3_module_description {
 	union stui3_module_pointer *pointers;
 	size_t num_exports;
 	int (*load_hook)();
+	void (*configure_hook)(void *mctx, struct stui3_module_configure_api *api);
 	int (*command)(char const *const in, char *const out, size_t const out_sz);
 	void (*unload_hook)();
 };

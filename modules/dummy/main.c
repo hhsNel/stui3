@@ -16,6 +16,11 @@ static int on_load() {
 	return 0;
 }
 
+static void on_configure(void *mctx, struct stui3_module_configure_api *api) {
+	(void)mctx;
+	(void)api;
+}
+
 static int command(char const *const in, char *const out, size_t const out_sz) {
 	(void)in;
 	if(out_sz) *out = '\0';
@@ -28,7 +33,7 @@ static void on_unload() {
 
 struct stui3_module_description STUI3_MODULE_NAME(stui3_module) = {
 	.magic = { STUI3_MODULE_DESCRIPTION_MAGIC_0, STUI3_MODULE_DESCRIPTION_MAGIC_1, STUI3_MODULE_DESCRIPTION_MAGIC_2, STUI3_MODULE_DESCRIPTION_MAGIC_3 },
-	.minimum_abi = 29,
+	.minimum_abi = 31,
 	.deprecation_abi = ABI_VERSION + 1,
 	.name = "dummy",
 	.description = "This module provides a \"hello_world\" symbol which is a simple C string",
@@ -36,6 +41,7 @@ struct stui3_module_description STUI3_MODULE_NAME(stui3_module) = {
 	.pointers = pointers,
 	.num_exports = sizeof(symbols)/sizeof(*symbols),
 	.load_hook = on_load,
+	.configure_hook = on_configure,
 	.command = command,
 	.unload_hook = on_unload,
 };

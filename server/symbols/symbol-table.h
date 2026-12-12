@@ -35,5 +35,8 @@ size_t module_count();
 void module_info(int const module_id, struct module_info *const arg);
 int module_command(int const module_id, char const *const in, char *const out, size_t const out_sz);
 
+void configure_builtin_modules();
+void unload_requested_modules();
+
 #endif
 

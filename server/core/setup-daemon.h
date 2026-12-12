@@ -4,6 +4,7 @@
 extern int ctty_fd;
 
 void become_daemon();
+void set_ctty();
 
 #endif
 

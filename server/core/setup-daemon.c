@@ -11,13 +11,6 @@ int ctty_fd;
 void become_daemon() {
 	pid_t pid;
 	int fd;
-	char ctty_path[L_ctermid];
-
-	if(ctermid(ctty_path)) {
-		ctty_fd = open(ctty_path, O_RDWR | O_NOCTTY);
-	} else {
-		ctty_fd = -1;
-	}
 
 	pid = fork();
 	if(pid < 0) _exit(1);
@@ -39,6 +32,16 @@ void become_daemon() {
 		if(fd != ctty_fd) {
 			close(fd);
 		}
+	}
+}
+
+void set_ctty() {
+	char ctty_path[L_ctermid];
+
+	if(ctermid(ctty_path)) {
+		ctty_fd = open(ctty_path, O_RDWR | O_NOCTTY);
+	} else {
+		ctty_fd = -1;
 	}
 }
 

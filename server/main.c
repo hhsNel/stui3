@@ -3,6 +3,7 @@
 #include "core/logf.h"
 #include "serve/handle-client.h"
 #include "util.h"
+#include "core/daemon-state.h"
 
 #define STUI3_NO_CONTENT_BUFFERS
 #include "stui3.h"
@@ -20,19 +21,12 @@
 #include <poll.h>
 #include <signal.h>
 
-#define NUM_INCOMING_SOCKETS 3
-
-struct sockdescr {
-	int fd;
-	int (*accept)(struct sockdescr *sd);
-};
-
-static int run_server(struct sockdescr *static_socks, unsigned int num_static_fds, sigset_t *orig_mask);
+static int run_server(sigset_t *orig_mask);
 static void handle_term_sig(int sig);
-static void connect_sock(struct sockdescr *static_socks, struct pollfd **pfds, unsigned int *num_pfds, unsigned int *cap_pfds, struct client_context **ctxs, unsigned int *num_ctxs, unsigned int *cap_ctxs, unsigned int fd_id);
-static int accept_tcp(struct sockdescr *sd);
-static int accept_udp(struct sockdescr *sd);
-static int accept_unix(struct sockdescr *sd);
+static int accept_tcp(int fd);
+static int accept_udp(int fd);
+static int accept_unix(int fd);
+static int nonblock_socket(int fd);
 
 static volatile sig_atomic_t running = 1;
 
@@ -51,8 +45,6 @@ int main(int argc, char **argv) {
 	struct sockaddr_in ip_socket_address;
 	struct sigaction sa;
 	sigset_t block_mask, orig_mask;
-	struct sockdescr valid_sockets[NUM_INCOMING_SOCKETS];
-	unsigned int num_valid_sockets;
 	int one;
 
 	for(i = 1; i < (unsigned int)argc; ++i) {
@@ -95,6 +87,7 @@ int main(int argc, char **argv) {
 #undef ARG
 	}
 
+	set_ctty();
 	if(daemonize) {
 		become_daemon();
 	}
@@ -179,9 +172,11 @@ int main(int argc, char **argv) {
 		ret = 1;
 		goto shutdown_socket;
 	}
-	valid_sockets[0].fd = unix_socket_fd;
-	valid_sockets[0].accept = accept_unix;
-	num_valid_sockets = 1;
+	if(nonblock_socket(unix_socket_fd) < 0) {
+		logf_stderr("Could not nonblock unix_socket_fd: %s (%s)\n", strerrordesc_np(errno), strerrorname_np(errno));
+		ret = 1;
+		goto shutdown_symbols;
+	}
 
 	ret = atoi(tcp_sock_port);
 	if(ret) {
@@ -208,8 +203,11 @@ int main(int argc, char **argv) {
 			ret = 1;
 			goto shutdown_socket;
 		}
-		valid_sockets[num_valid_sockets].fd = tcp_socket_fd;
-		valid_sockets[num_valid_sockets++].accept = accept_tcp;
+		if(nonblock_socket(tcp_socket_fd) < 0) {
+			logf_stderr("Could not nonblock tcp_socket_fd: %s (%s)\n", strerrordesc_np(errno), strerrorname_np(errno));
+			ret = 1;
+			goto shutdown_symbols;
+		}
 	} else {
 		tcp_socket_fd = -1;
 		logf_stdout("Not using TCP socket (port: %s)\n", tcp_sock_port);
@@ -243,32 +241,41 @@ int main(int argc, char **argv) {
 			close(udp_socket_fd);
 			return -1;
 		}
+		if(nonblock_socket(udp_socket_fd) < 0) {
+			logf_stderr("Could not nonblock udp_socket_fd: %s (%s)\n", strerrordesc_np(errno), strerrorname_np(errno));
+			ret = 1;
+			goto shutdown_symbols;
+		}
 		logf_stdout("Bound UDP socket to port %d\n", (int)ret);
-		valid_sockets[num_valid_sockets].fd = udp_socket_fd;
-		valid_sockets[num_valid_sockets++].accept = accept_udp;
 	} else {
 		udp_socket_fd = -1;
 		logf_stdout("Not using UDP socket (port: %s)\n", udp_sock_port);
 	}
 
-	logf_stdout("There are %u valid sockets\n", num_valid_sockets);
+	if(init_daemon() < 0) {
+		logf_stderr("Could not init the daemon: %s (%s)\n", strerrordesc_np(errno), strerrorname_np(errno));
+		ret = 1;
+		goto shutdown_socket;
+	}
+	logf_stdout("Daemon initialized\n");
 
-	for(i = 0; i < num_valid_sockets; ++i) {
-		ret = fcntl(valid_sockets[i].fd, F_GETFL, 0);
-		if(ret < 0) {
-			logf_stderr("Could not fnctl F_GETFL: %s (%s)\n", strerrordesc_np(errno), strerrorname_np(errno));
-			ret = 1;
-			goto shutdown_socket;
-		}
-		ret |= O_NONBLOCK;
-		if(fcntl(valid_sockets[i].fd, F_SETFL, ret) < 0) {
-			logf_stderr("Could not fnctl F_SETFL: %s (%s)\n", strerrordesc_np(errno), strerrorname_np(errno));
-			ret = 1;
-			goto shutdown_socket;
-		}
+	if(daemon_add_fd(unix_socket_fd, POLLIN, FD_INCOMING_UNIX, NULL) < 0) {
+		logf_stderr("Couldn't add unix socket file descriptor to daemon: %s (%s)\n", strerrordesc_np(errno), strerrorname_np(errno));
+		ret = 1;
+		goto shutdown_socket;
+	}
+	if(tcp_socket_fd >= 0 && daemon_add_fd(tcp_socket_fd, POLLIN, FD_INCOMING_TCP, NULL) < 0) {
+		logf_stderr("Couldn't add TCP socket file descriptor to daemon: %s (%s)\n", strerrordesc_np(errno), strerrorname_np(errno));
+		ret = 1;
+		goto shutdown_socket;
+	}
+	if(udp_socket_fd >= 0 && daemon_add_fd(udp_socket_fd, POLLIN, FD_INCOMING_UDP, NULL) < 0) {
+		logf_stderr("Couldn't add UDP socket file descriptor to daemon: %s (%s)\n", strerrordesc_np(errno), strerrorname_np(errno));
+		ret = 1;
+		goto shutdown_socket;
 	}
 
-	ret = run_server(valid_sockets, num_valid_sockets, &orig_mask);
+	ret = run_server(&orig_mask);
 
 shutdown_socket:
 	logf_stdout("Shutting down the socket\n");
@@ -284,68 +291,77 @@ shutdown_symbols:
 }
 
 static int
-run_server(struct sockdescr *static_socks, unsigned int num_static_fds, sigset_t *orig_mask) {
-	struct pollfd *pfds;
-	unsigned int num_pfds, cap_pfds;
+run_server(sigset_t *orig_mask) {
 	unsigned int i;
-	struct client_context *ctxs;
-	unsigned int num_ctxs, cap_ctxs;
+	int peer_fd;
 	int ret;
-
-	cap_pfds = num_static_fds + 16;
-	pfds = malloc(cap_pfds * sizeof(struct pollfd));
-	if(! pfds) {
-		logf_stderr("Could not malloc pollfds: %s (%s)\n", strerrordesc_np(errno), strerrorname_np(errno));
-		return -STUI3_EUPSTM;
-	}
-	
-	cap_ctxs = 16;
-	ctxs = malloc(cap_ctxs * sizeof(struct client_context));
-	if(! ctxs) {
-		logf_stderr("Could not malloc ctxs: %s (%s)\n", strerrordesc_np(errno), strerrorname_np(errno));
-		return -STUI3_EUPSTM;
-	}
-	num_ctxs = 0;
-
-	for(i = 0; i < num_static_fds; ++i) {
-		pfds[i].fd = static_socks[i].fd;
-		pfds[i].events = POLLIN;
-	}
-	num_pfds = num_static_fds;
+	struct client_context *c_ctx;
 
 	while(running) {
-		if(ppoll(pfds, num_pfds, NULL, orig_mask) > 0) {
-			for(i = num_static_fds; i < num_pfds; ++i) {
-				if(pfds[i].revents & (POLLIN | POLLOUT)) {
-					/* handle client */
-					ret = handle_client(&ctxs[i - num_static_fds]);
-#define CLEANUP do { \
-		close(pfds[i].fd); \
-		memcpy(&pfds[i],   &pfds[num_pfds-num_static_fds], sizeof(struct pollfd)); \
-		memcpy(&ctxs[i-num_static_fds], &ctxs[num_ctxs], sizeof(struct client_context)); \
-		--num_pfds; \
-		--num_ctxs; \
-		--i; \
-		continue; \
-	} while(0);
+		if(ppoll(stui3_daemon.pfds, stui3_daemon.num_fds, NULL, orig_mask) > 0) {
+			for(i = 0; i < stui3_daemon.num_fds; ++i) {
+				if(! stui3_daemon.pfds[i].revents) continue;
+				switch(stui3_daemon.fd_types[i]) {
+#define CONNECT_PEER_FD \
+	if(peer_fd < 0) { \
+		logf_stderr("Could not accept peer_fd: %s (%s)\n", strerrordesc_np(errno), strerrorname_np(errno)); \
+		break; \
+	} \
+	c_ctx = malloc(sizeof(struct client_context)); \
+	if(! c_ctx) { \
+		logf_stderr("Could not malloc client_context: %s (%s)\n", strerrordesc_np(errno), strerrorname_np(errno)); \
+		close(peer_fd); \
+		break; \
+	} \
+	init_client_context(peer_fd, c_ctx); \
+	if(daemon_add_fd(peer_fd, POLLIN, FD_CLIENT, c_ctx) < 0) { \
+		logf_stderr("Could not add peer_fd: %s (%s)\n", strerrordesc_np(errno), strerrorname_np(errno)); \
+		close(peer_fd); \
+		break; \
+	} \
+	if(nonblock_socket(peer_fd) < 0) { \
+		logf_stderr("Could not nonblock peer_fd: %s (%s)\n", strerrordesc_np(errno), strerrorname_np(errno)); \
+		close(peer_fd); \
+		break; \
+	}
+				case FD_INCOMING_UNIX:
+					if(! (stui3_daemon.pfds[i].revents & POLLIN)) break;
+					peer_fd = accept_unix(stui3_daemon.pfds[i].fd);
+					CONNECT_PEER_FD;
+					break;
+				case FD_INCOMING_TCP:
+					if(! (stui3_daemon.pfds[i].revents & POLLIN)) break;
+					peer_fd = accept_tcp(stui3_daemon.pfds[i].fd);
+					CONNECT_PEER_FD;
+					break;
+				case FD_INCOMING_UDP:
+					if(! (stui3_daemon.pfds[i].revents & POLLIN)) break;
+					peer_fd = accept_udp(stui3_daemon.pfds[i].fd);
+					CONNECT_PEER_FD;
+					break;
+#undef CONNECT_PEER_FD
+				case FD_CLIENT:
+					if(! (stui3_daemon.pfds[i].revents & (POLLIN | POLLOUT))) break;
+					ret = handle_client(stui3_daemon.fd_args[i]);
 					if(ret < 0) {
 						logf_stderr("Error while handling client: %s (%s)\n", strerrordesc_np(errno), strerrorname_np(errno));
-						CLEANUP;
+						daemon_rm_fd(i);
 					}
 					if(ret == 0) {
-						CLEANUP;
+						logf_stdout("Closing client connection\n");
+						daemon_rm_fd(i);
 					}
+					break;
+				case FD_MODULE_REGISTERED:
+					((struct daemon_arg_callback *)stui3_daemon.fd_args[i])->cb(i);
+					break;
+				case FD_FREE:
+					break;
 				}
-			}
-			for(i = 0; i < num_static_fds; ++i) {
-				/* TODO: connected fds */
-				connect_sock(static_socks, &pfds, &num_pfds, &cap_pfds, &ctxs, &num_ctxs, &cap_ctxs, i);
 			}
 		}
 	}
 
-	free(pfds);
-	free(ctxs);
 	return 0;
 }
 
@@ -355,129 +371,92 @@ handle_term_sig(int sig) {
 	running = 0;
 }
 
-static void
-connect_sock(struct sockdescr *static_socks, struct pollfd **pfds, unsigned int *num_pfds, unsigned int *cap_pfds, struct client_context **ctxs, unsigned int *num_ctxs, unsigned int *cap_ctxs, unsigned int fd_id) {
-	struct pollfd *new_pfds;
-	struct client_context *new_ctxs;
-	int client_fd;
-	int ret;
-
-	if((*pfds)[fd_id].revents & POLLIN) {
-		/* accept socket */
-		client_fd = static_socks[fd_id].accept(&static_socks[fd_id]);
-		if(client_fd >= 0) {
-			if(*num_pfds == *cap_pfds) {
-				*cap_pfds *= 2;
-				new_pfds = realloc(*pfds, *cap_pfds * sizeof(struct pollfd));
-				if(! new_pfds) {
-					logf_stderr("Could not realloc pollfds: %s (%s)\n", strerrordesc_np(errno), strerrorname_np(errno));
-					*cap_pfds /= 2;
-					close(client_fd);
-					return;
-				}
-				*pfds = new_pfds;
-			}
-			if(*num_ctxs == *cap_ctxs) {
-				*cap_ctxs *= 2;
-				new_ctxs = realloc(*ctxs, *cap_ctxs * sizeof(struct client_context));
-				if(! new_ctxs) {
-					logf_stderr("Could not realloc ctxs: %s (%s)\n", strerrordesc_np(errno), strerrorname_np(errno));
-					*cap_ctxs /= 2;
-					close(client_fd);
-					return;
-				}
-				*ctxs = new_ctxs;
-			}
-			(*pfds)[*num_pfds].fd = client_fd;
-			if((ret = fcntl(client_fd, F_GETFL, 0)) >= 0) {
-				if(fcntl(client_fd, F_SETFL, ret | O_NONBLOCK) >= 0) {
-					(*pfds)[*num_pfds].events = POLLIN | POLLOUT;
-					++*num_pfds;
-					init_client_context(client_fd, &(*ctxs)[*num_ctxs]);
-					++*num_ctxs;
-				} else {
-					logf_stderr("Could not fcntl F_SETFL client_fd: %s (%s)\n", strerrordesc_np(errno), strerrorname_np(errno));
-					close(client_fd);
-				}
-			} else {
-				logf_stderr("Could not fcntl F_GETFL client_fd: %s (%s)\n", strerrordesc_np(errno), strerrorname_np(errno));
-				close(client_fd);
-			}
-		} else {
-			logf_stderr("Could not accept client_fd: %s (%s)\n", strerrordesc_np(errno), strerrorname_np(errno));
-		}
-	}
-}
-
 static int
-accept_tcp(struct sockdescr *sd) {
-	int fd;
+accept_tcp(int fd) {
+	int peer_fd;
 	int one;
 
-	fd = accept4(sd->fd, NULL, NULL, SOCK_CLOEXEC);
-	if(fd < 0) {
-		return fd;
+	peer_fd = accept4(fd, NULL, NULL, SOCK_CLOEXEC);
+	if(peer_fd < 0) {
+		return peer_fd;
 	}
 	one = 1;
-	if(setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one)) < 0) {
-		close(fd);
+	if(setsockopt(peer_fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one)) < 0) {
+		close(peer_fd);
 		return -1;
 	}
 	logf_stdout("Accepting a connection over a tcp socket\n");
-	return fd;
+	return peer_fd;
 }
 
 static int
-accept_udp(struct sockdescr *sd) {
+accept_udp(int fd) {
 	struct sockaddr_storage peer, local;
 	socklen_t peer_sz, local_sz;
-	int fd;
+	int peer_fd;
 	int one;
 
 	peer_sz = sizeof(peer);
-	if(recvfrom(sd->fd, NULL, 0, MSG_PEEK, (struct sockaddr *)&peer, &peer_sz) < 0) {
+	if(recvfrom(fd, NULL, 0, MSG_PEEK, (struct sockaddr *)&peer, &peer_sz) < 0) {
 		return -1;
 	}
 	local_sz = sizeof(local);
-	if(getsockname(sd->fd, (struct sockaddr *)&local, &local_sz) < 0) {
+	if(getsockname(fd, (struct sockaddr *)&local, &local_sz) < 0) {
 		return -1;
 	}
 
-	fd = socket(local.ss_family, SOCK_DGRAM | SOCK_CLOEXEC, 0);
-	if(fd < 0) {
-		return fd;
+	peer_fd = socket(local.ss_family, SOCK_DGRAM | SOCK_CLOEXEC, 0);
+	if(peer_fd < 0) {
+		return peer_fd;
 	}
 
 	one = 1;
-	if(setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one)) < 0) {
-		close(fd);
+	if(setsockopt(peer_fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one)) < 0) {
+		close(peer_fd);
 		return -1;
 	}
-	if(setsockopt(fd, SOL_SOCKET, SO_REUSEPORT, &one, sizeof(one)) < 0) {
-		close(fd);
+	if(setsockopt(peer_fd, SOL_SOCKET, SO_REUSEPORT, &one, sizeof(one)) < 0) {
+		close(peer_fd);
 		return -1;
 	}
-	if(bind(fd, (struct sockaddr *)&local, local_sz) < 0) {
-		close(fd);
+	if(bind(peer_fd, (struct sockaddr *)&local, local_sz) < 0) {
+		close(peer_fd);
 		return -1;
 	}
-	if(connect(fd, (struct sockaddr *)&peer, peer_sz) < 0) {
-		close(fd);
+	if(connect(peer_fd, (struct sockaddr *)&peer, peer_sz) < 0) {
+		close(peer_fd);
 		return -1;
 	}
 	
 	logf_stdout("Accepting a connection over a udp socket\n");
-	return fd;
+	return peer_fd;
 }
 
 static int
-accept_unix(struct sockdescr *sd) {
-	int fd;
+accept_unix(int fd) {
+	int peer_fd;
 
-	fd = accept4(sd->fd, NULL, NULL, SOCK_CLOEXEC);
-	if(fd >= 0) {
+	peer_fd = accept4(fd, NULL, NULL, SOCK_CLOEXEC);
+	if(peer_fd >= 0) {
 		logf_stdout("Accepting a connection over a unix socket\n");
 	}
-	return fd;
+	return peer_fd;
+}
+
+static int
+nonblock_socket(int fd) {
+	int ret;
+
+	ret = fcntl(fd, F_GETFL, 0);
+	if(ret < 0) {
+		logf_stderr("Could not F_GETFL socket %d: %s (%s)\n", fd, strerrordesc_np(errno), strerrorname_np(errno));
+		return -STUI3_EUPSTM;
+	}
+	if(fcntl(fd, F_SETFL, ret | O_NONBLOCK) < 0) {
+		logf_stderr("Could not F_SETFL socket %d: %s (%s)\n", fd, strerrordesc_np(errno), strerrorname_np(errno));
+		return -STUI3_EUPSTM;
+	}
+
+	return 0;
 }
 
