@@ -2,6 +2,9 @@
 
 #include "stui3.h"
 
+#include "canvas.h"
+#include <stdarg.h>
+
 void pixel_canvas_push_buffer(void *, ...); /* void *, struct stui3_pixel_buffer pixbuf, struct stui3_buffer_rect *rects, unsigned int num_rects) */
 void pixel_canvas_flush(void *, ...); /* void *, no arguments */
 void pixel_canvas_notify_winch(void *, ...); /* int *, no arguments */
@@ -10,7 +13,7 @@ stui3_cbsz pixel_canvas_height;
 uint32_t pixel_canvas_pitch;
 
 static stui3_module_symbol symbols[] = {
-	//"pixel_canvas_push_buffer",
+	"pixel_canvas_push_buffer",
 	//"pixel_canvas_flush",
 	//"pixel_canvas_notify_winch",
 	"pixel_canvas_width",
@@ -18,7 +21,7 @@ static stui3_module_symbol symbols[] = {
 	"pixel_canvas_pitch",
 };
 static union stui3_module_pointer pointers[] = {
-	//STUI3_MODULE_POINTER_FTN(&pixel_canvas_push_buffer),
+	STUI3_MODULE_POINTER_FTN(&pixel_canvas_push_buffer),
 	//STUI3_MODULE_POINTER_FTN(&pixel_canvas_flush),
 	//STUI3_MODULE_POINTER_FTN(&pixel_canvas_notify_winch),
 	STUI3_MODULE_POINTER_OBJ(&pixel_canvas_width),
@@ -62,4 +65,20 @@ struct stui3_module_description STUI3_MODULE_NAME(stui3_module) = {
 	.command = command,
 	.unload_hook = on_unload,
 };
+
+void
+pixel_canvas_push_buffer(void *rptr, ...) {
+	va_list args;
+	struct stui3_pixel_buffer pixbuf;
+	struct stui3_buffer_rect *rects;
+	unsigned int num_rects;
+
+	va_start(args, rptr);
+	pixbuf = va_arg(args, struct stui3_pixel_buffer);
+	rects = va_arg(args, struct stui3_buffer_rect *);
+	num_rects = va_arg(args, unsigned int);
+	va_end(args);
+
+	BLIT_BUFFERS(pixbuf, rects, num_rects);
+}
 

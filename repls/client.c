@@ -4,6 +4,7 @@
 #include <sys/un.h>
 #include <unistd.h>
 #include <stdio.h>
+#include <stdlib.h>
 
 int main() {
 	int server_fd;
@@ -33,7 +34,7 @@ int main() {
 	head.payload_type = 0;
 	head.msg_flags = 0;
 	while(1) {
-		fgets(buf, sizeof(buf), stdin);
+		if(! fgets(buf, sizeof(buf), stdin)) exit(0);
 		if(buf[0] == '\n') break;
 		head.payload_sz = strlen(buf);
 		if(head.payload_sz) buf[head.payload_sz-1] = '\0';

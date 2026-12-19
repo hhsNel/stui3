@@ -3,8 +3,8 @@
 
 extern int ctty_fd;
 
-void become_daemon();
 void set_ctty();
+void become_daemon();
 
 #endif
 

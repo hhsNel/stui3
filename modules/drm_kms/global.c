@@ -91,6 +91,9 @@ INIT_DRM_KMS() {
 				continue;
 			}
 
+			CONNECTORS[i].displayed_rect.b_x = CONNECTORS[i].displayed_rect.b_y = 0;
+			CONNECTORS[i].displayed_rect.e_x = CONNECTORS[i].fb->width;
+			CONNECTORS[i].displayed_rect.e_y = CONNECTORS[i].fb->height;
 			ACTIVE_CONNECTORS[NUM_ACTIVE_CONNECTORS] = i;
 			++NUM_ACTIVE_CONNECTORS;
 			if(NUM_ACTIVE_CONNECTORS == MAX_CONNECTORS) break;

@@ -1,5 +1,5 @@
 CC ?= cc
-ABI_VERSION := 31
+ABI_VERSION := 32
 
 empty :=
 space := $(empty) $(empty)

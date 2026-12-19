@@ -2,6 +2,7 @@
 
 #define STUI3_NO_CONTENT_BUFFERS
 #include "stui3.h"
+
 #include <string.h>
 #include <stdlib.h>
 #include <sys/ioctl.h>
@@ -9,7 +10,7 @@
 /* libdrm? */
 #define DRM_MODE_CONNECTED 1
 
-#define MIN(A,B) (((A) < (B)) ? (A) : (B))
+#define MIN(A, B) (((A) < (B)) ? (A) : (B))
 
 int
 INIT_CONNECTOR(struct DRM_CONNECTOR *conn, struct DRM_DEVICE *dd, uint32_t connector_id) {

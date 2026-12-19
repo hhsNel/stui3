@@ -6,7 +6,7 @@
 #include <stdio.h>
 #include <fcntl.h>
 
-int ctty_fd;
+int ctty_fd = -1;
 
 void become_daemon() {
 	pid_t pid;

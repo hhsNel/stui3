@@ -37,19 +37,23 @@ STUI3_STUI3_LIB_DECLS_BEGIN
 
 	#include <stdint.h>
 
-	typedef uint32_t stui3_cbsz;
+	typedef uint32_t stui3_cbsz; /* TODO: maybe make it signed? */
 
 	struct stui3_pixel_buffer {
 		/* 0xAARRGGBB */
+		/* no matter the endianness */
+		/* TODO: maybe change that? */
 		uint32_t *pixels;
 		stui3_cbsz width;
 		stui3_cbsz height;
-		uint32_t pitch;
+		uint32_t pitch; /* in uint32_t-sized blocks */
 	};
 
 	struct stui3_character_cell {
 		uint32_t x_chr; /* unicode */
 		uint32_t dia_idx; /* set to UINT32_MAX if unused */
+		/* TODO: maybe try to merge this into x_chr? iirc, unicode uses */
+		/* 27 bits per char max? that leaves 5 bits = 31 diacritic combos */
 	};
 
 	struct stui3_text_buffer {
@@ -62,7 +66,7 @@ STUI3_STUI3_LIB_DECLS_BEGIN
 
 	struct stui3_buffer_rect {
 		stui3_cbsz b_x, b_y;
-		stui3_cbsz e_x, e_y;
+		stui3_cbsz e_x, e_y; /* exclusive */
 	};
 
 STUI3_STUI3_LIB_DECLS_END
